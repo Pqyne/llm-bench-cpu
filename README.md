@@ -2,6 +2,13 @@
 
 Benchmarks **Ollama** and **LM Studio** (or any OpenAI-compatible local server) on CPU and prints a Markdown or JSON table (`TTFT`, total latency, `tokens/sec`).
 
+## Supported runtimes
+| Runtime | Default Port | Models Endpoint | Chat Endpoint |
+| --- | ---: | --- | --- |
+| Ollama | `11434` | `/api/tags` | `/v1/chat/completions` |
+| LM Studio | `1234` | `/v1/models` | `/v1/chat/completions` |
+| Custom (llama.cpp, etc.) | `8080` | `/v1/models` | `/v1/chat/completions` |
+
 ## Usage
 
 ### Windows
