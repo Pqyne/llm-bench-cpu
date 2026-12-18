@@ -246,6 +246,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output results as JSON instead of Markdown.",
     )
     parser.add_argument(
+        "--provider",
+        choices=["auto", "ollama", "lmstudio", "custom"],
+        default="auto",
+        help="Target local runtime: auto, ollama, lmstudio, or custom.",
+    )
+    parser.add_argument(
         "--mock",
         action="store_true",
         help="Run a synthetic local benchmark without calling an HTTP server.",
@@ -253,22 +259,46 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _probe_local_server() -> Optional[tuple[str, str]]:
-    """Auto-detect common local LLM endpoints."""
+def _fetch_models(url: str, key: str) -> list[str]:
+    try:
+        with urllib.request.urlopen(url, timeout=1.5) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            items = data.get(key, [])
+            field = "name" if key == "models" else "id"
+            return [str(item[field]) for item in items if isinstance(item, dict) and item.get(field)]
+    except Exception:
+        return []
+
+
+def _choose_model(models: list[str], default_model: str, requested_model: str) -> str:
+    if requested_model != "local-model":
+        return requested_model
+    if not models:
+        return default_model
+    if len(models) == 1 or not sys.stdin.isatty():
+        return models[0]
+    print("Available models:")
+    for idx, name in enumerate(models, start=1):
+        print(f"  {idx}. {name}")
+    choice = input(f"Select model [1-{len(models)}] (Enter for 1): ").strip()
+    if choice.isdigit() and 1 <= int(choice) <= len(models):
+        return models[int(choice) - 1]
+    return models[0]
+
+
+def _probe_local_server(provider: str = "auto") -> Optional[tuple[str, str, list[str]]]:
+    """Auto-detect Ollama, LM Studio, or generic OpenAI-compatible local endpoints."""
     candidates = [
-        ("http://127.0.0.1:8080/v1/chat/completions", "http://127.0.0.1:8080/v1/models", "local-model"),
-        ("http://127.0.0.1:11434/v1/chat/completions", "http://127.0.0.1:11434/v1/models", "llama3"),
-        ("http://127.0.0.1:1234/v1/chat/completions", "http://127.0.0.1:1234/v1/models", "local-model"),
+        ("ollama", "http://127.0.0.1:11434/v1/chat/completions", "http://127.0.0.1:11434/api/tags", "models", "llama3"),
+        ("lmstudio", "http://127.0.0.1:1234/v1/chat/completions", "http://127.0.0.1:1234/v1/models", "data", "local-model"),
+        ("custom", "http://127.0.0.1:8080/v1/chat/completions", "http://127.0.0.1:8080/v1/models", "data", "local-model"),
     ]
-    for chat_url, models_url, default_model in candidates:
-        try:
-            with urllib.request.urlopen(models_url, timeout=1) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                items = data.get("data", [])
-                model_name = items[0].get("id", default_model) if items else default_model
-                return chat_url, model_name
-        except Exception:
+    for name, chat_url, models_url, key, default_model in candidates:
+        if provider != "auto" and name != provider:
             continue
+        models = _fetch_models(models_url, key)
+        if models:
+            return chat_url, default_model, models
     return None
 
 
@@ -284,15 +314,14 @@ def main() -> int:
     endpoint = args.endpoint
     model = args.model
 
-    if not use_mock and endpoint == "http://127.0.0.1:8080/v1/chat/completions":
-        detected = _probe_local_server()
+    if not use_mock and args.provider != "custom" and endpoint == "http://127.0.0.1:8080/v1/chat/completions":
+        detected = _probe_local_server(args.provider)
         if detected:
-            endpoint, detected_model = detected
-            if model == "local-model":
-                model = detected_model
+            endpoint, default_model, models = detected
+            model = _choose_model(models, default_model, model)
             print(f"Detected server: {endpoint} (model: {model})\n")
         else:
-            print("No local LLM server detected on ports 8080/11434/1234. Running mock mode.\n")
+            print("No Ollama/LM Studio server detected. Running mock mode.\n")
             use_mock = True
 
     sys_info = get_system_info()
