@@ -1,22 +1,22 @@
 # llm-bench-cpu
 
-Benchmarks local OpenAI-compatible LLM endpoints on CPU and outputs Markdown or JSON tables (`TTFT`, total latency, approximate `tokens/sec`).
+Benchmarks local LLM servers on CPU and prints a Markdown or JSON table (`TTFT`, total latency, `tokens/sec`).
 
 ## Usage
 
 ### Windows
-Run `bench.bat` for a quick mock run.
+Double-click `bench.bat`.
 
 ### CLI
 ```bash
-# Synthetic test without a running server
-python bench.py --mock
+# Auto-detect local server (ports 8080, 11434, 1234) or fall back to mock mode
+python bench.py
 
-# Benchmark a local server (llama.cpp, candle server, Ollama OpenAI API)
+# Custom server and model
 python bench.py --endpoint http://127.0.0.1:8080/v1/chat/completions --model qwen2.5-1.5b --runs 5
 
 # JSON output
-python bench.py --mock --json
+python bench.py --json
 ```
 
 ## Requirements

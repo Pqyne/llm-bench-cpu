@@ -253,6 +253,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _probe_local_server() -> Optional[tuple[str, str]]:
+    """Auto-detect common local LLM endpoints."""
+    candidates = [
+        ("http://127.0.0.1:8080/v1/chat/completions", "http://127.0.0.1:8080/v1/models", "local-model"),
+        ("http://127.0.0.1:11434/v1/chat/completions", "http://127.0.0.1:11434/v1/models", "llama3"),
+        ("http://127.0.0.1:1234/v1/chat/completions", "http://127.0.0.1:1234/v1/models", "local-model"),
+    ]
+    for chat_url, models_url, default_model in candidates:
+        try:
+            with urllib.request.urlopen(models_url, timeout=1) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                items = data.get("data", [])
+                model_name = items[0].get("id", default_model) if items else default_model
+                return chat_url, model_name
+        except Exception:
+            continue
+    return None
+
+
 def main() -> int:
     _configure_utf8()
     args = build_parser().parse_args()
@@ -261,17 +280,32 @@ def main() -> int:
         print("Error: --runs must be >= 1.", file=sys.stderr)
         return 2
 
+    use_mock = args.mock
+    endpoint = args.endpoint
+    model = args.model
+
+    if not use_mock and endpoint == "http://127.0.0.1:8080/v1/chat/completions":
+        detected = _probe_local_server()
+        if detected:
+            endpoint, detected_model = detected
+            if model == "local-model":
+                model = detected_model
+            print(f"Detected server: {endpoint} (model: {model})\n")
+        else:
+            print("No local LLM server detected on ports 8080/11434/1234. Running mock mode.\n")
+            use_mock = True
+
     sys_info = get_system_info()
     results: list[BenchResult] = []
 
     for i in range(1, args.runs + 1):
         try:
-            if args.mock:
-                res = run_single_mock(args.model, i, args.max_tokens)
+            if use_mock:
+                res = run_single_mock(model, i, args.max_tokens)
             else:
                 res = run_single_http(
-                    endpoint=args.endpoint,
-                    model=args.model,
+                    endpoint=endpoint,
+                    model=model,
                     prompt=args.prompt,
                     max_tokens=args.max_tokens,
                     run_idx=i,
@@ -279,7 +313,7 @@ def main() -> int:
                 )
             results.append(res)
         except urllib.error.URLError as exc:
-            print(f"Error connecting to {args.endpoint}: {exc}", file=sys.stderr)
+            print(f"Error connecting to {endpoint}: {exc}", file=sys.stderr)
             return 1
 
     if args.json:
